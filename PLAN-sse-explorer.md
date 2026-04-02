@@ -22,29 +22,32 @@ Build **`oc-explorer`**, a standalone Terminal User Interface that connects to a
 
 | Concern | Choice | Rationale |
 |---------|--------|-----------|
-| Language | **Go 1.22+** | Single static binary, zero runtime deps, no supply-chain risk from npm/node_modules |
-| TUI framework | **Bubble Tea** (`github.com/charmbracelet/bubbletea`) | Elm-architecture TUI framework. Mature, actively maintained by Charm. Model/Update/View maps directly to our event-reducer pattern. |
-| Styling | **Lip Gloss** (`github.com/charmbracelet/lipgloss`) | Composable terminal styling (colors, borders, padding, alignment). Pairs with Bubble Tea. |
-| Common widgets | **Bubbles** (`github.com/charmbracelet/bubbles`) | Pre-built Bubble Tea components: `viewport` (scrollable panes), `list` (selectable lists), `textinput` (search bar), `key` (key binding help). |
+| Language | **Go 1.26+** | Single static binary, zero runtime deps, no supply-chain risk from npm/node_modules |
+| TUI framework | **Bubble Tea v2** (`charm.land/bubbletea/v2`) | Elm-architecture TUI framework. v2.0.0 (Feb 2026) ships the new Cursed Renderer (ncurses-based), mode 2026 synchronized output, and progressive keyboard enhancements. |
+| Styling | **Lip Gloss v2** (`charm.land/lipgloss/v2`) | Composable terminal styling (colors, borders, padding, alignment). v2 makes styles deterministic and pairs with Bubble Tea v2. |
+| Common widgets | **Bubbles v2** (`charm.land/bubbles/v2`) | Pre-built Bubble Tea components: `viewport` (scrollable panes), `list` (selectable lists), `textinput` (search bar), `key` (key binding help). v2 uses getter/setter methods instead of exported Width/Height fields. |
 | SSE client | **`net/http` + `bufio.Scanner`** | Go stdlib. No third-party SSE library needed -- the wire format is trivial to parse with a line scanner. Full control over reconnection and cancellation via `context.Context`. |
 | JSON parsing | **`encoding/json`** | stdlib. Unmarshal into `map[string]any` for properties, typed structs for the envelope. |
-| CLI flags | **`github.com/spf13/cobra`** | Standard Go CLI framework. Provides subcommands, `--help` generation, flag parsing. Single well-audited dependency. Alternatively, use stdlib `flag` if you prefer zero deps. |
-| Testing | **`testing` + `github.com/stretchr/testify`** | stdlib test runner. testify for assertions/table-driven tests. |
+| CLI flags | **`github.com/spf13/cobra`** v1.10.2 | Standard Go CLI framework. Provides subcommands, `--help` generation, flag parsing. Single well-audited dependency. Alternatively, use stdlib `flag` if you prefer zero deps. |
+| Testing | **`testing` + `github.com/stretchr/testify`** v1.11.1 | stdlib test runner. testify for assertions/table-driven tests. |
 | Build | **`go build`** | Single binary, cross-compile with `GOOS`/`GOARCH`. |
 
 ### Dependency summary (4 direct deps, all widely audited)
 
 ```
-github.com/charmbracelet/bubbletea   # TUI framework
-github.com/charmbracelet/lipgloss    # Styling
-github.com/charmbracelet/bubbles     # Widgets (viewport, list, textinput, key)
-github.com/spf13/cobra               # CLI
+charm.land/bubbletea/v2              # TUI framework (v2.0.0, Feb 2026)
+charm.land/lipgloss/v2               # Styling (v2.0.0, Feb 2026)
+charm.land/bubbles/v2                # Widgets: viewport, list, textinput, key (v2.0.0, Feb 2026)
+github.com/spf13/cobra               # CLI (v1.10.2, Dec 2025)
 ```
 
 Dev/test only:
 ```
-github.com/stretchr/testify          # Test assertions
+github.com/stretchr/testify          # Test assertions (v1.11.1)
+charm.land/x/exp/teatest/v2          # Bubble Tea test harness (golden files, test model)
 ```
+
+**Note on Charm v2 migration:** The entire Charm ecosystem moved module paths from `github.com/charmbracelet/*` to `charm.land/*` in the v2 release (Feb 23, 2026). All imports must use the new `charm.land` paths. Key v2 breaking changes: Bubbles components use getter/setter methods (e.g., `viewport.SetWidth()` instead of `viewport.Width = ...`); Lip Gloss v2 styles are deterministic; Bubble Tea v2 includes the Cursed Renderer by default with mode 2026 synchronized output.
 
 ---
 
@@ -394,7 +397,7 @@ const (
 In Bubble Tea, `Update(msg) (Model, Cmd)` is the equivalent of a reducer. The `msg` types are defined in `messages.go`:
 
 ```go
-// Bubble Tea messages
+// Custom Bubble Tea messages
 
 type SSEEventMsg struct {
     Event GlobalEvent
@@ -406,7 +409,10 @@ type ConnectionStateMsg struct {
 
 type TickMsg struct{} // Fired every 1s for elapsed-time counters
 
-type WindowSizeMsg tea.WindowSizeMsg // Terminal resize
+// Built-in Bubble Tea v2 messages used in Update():
+//   tea.KeyPressMsg      -- keyboard input (replaces v1's tea.KeyMsg)
+//   tea.KeyReleaseMsg    -- key release (new in v2, requires Kitty protocol)
+//   tea.WindowSizeMsg    -- terminal resize
 ```
 
 Key state transitions:
@@ -529,10 +535,10 @@ Scrollable panels (`EventLog`, `DetailPanel`, `SessionPanel`) use `bubbles/viewp
 | `q` / `Ctrl+C` | Quit |
 | `?` | Toggle help overlay |
 
-In Bubble Tea, handle these in `Update()` by matching `tea.KeyMsg` values:
+In Bubble Tea v2, key messages are split into `tea.KeyPressMsg` and `tea.KeyReleaseMsg`. Use `tea.KeyPressMsg` for input handling and `msg.String()` for matching:
 
 ```go
-case tea.KeyMsg:
+case tea.KeyPressMsg:
     switch msg.String() {
     case "tab":
         m.cycleFocus(1)
@@ -545,6 +551,8 @@ case tea.KeyMsg:
     // ...
     }
 ```
+
+Note: In v2, `key.Type`/`key.Runes` are replaced by `key.Code`/`key.Text`, and modifiers live in `key.Mod`. The `msg.String()` switch pattern is still the recommended approach for simple key matching. For more complex bindings, use `key.Matches(msg, binding)` from `charm.land/bubbles/v2/key`.
 
 ---
 
@@ -596,7 +604,7 @@ Execute these in order. Each step should result in a working (if incomplete) sta
 
 ### Step 1: Project scaffolding
 - Create `tools/oc-explorer/` with `go.mod` (`module github.com/<org>/opencode/tools/oc-explorer`).
-- `go get` the four dependencies (bubbletea, lipgloss, bubbles, cobra).
+- `go get charm.land/bubbletea/v2 charm.land/lipgloss/v2 charm.land/bubbles/v2 github.com/spf13/cobra@v1.10.2`.
 - Create `main.go` with cobra root command that parses `--url`, `--directory`, `--filter`, `--json`, `--no-color`.
 - Verify `go run . --help` prints usage.
 - Verify `go build -o oc-explorer .` produces a binary.
@@ -621,7 +629,7 @@ Execute these in order. Each step should result in a working (if incomplete) sta
 - Implement `internal/ui/styles.go` (all Lip Gloss styles).
 - Implement `internal/ui/app.go` -- root Bubble Tea model with `Init()`, `Update()`, `View()`.
   - `Init()`: start SSE connection goroutine, return initial tick command.
-  - `Update()`: dispatch `SSEEventMsg` to state update, `tea.KeyMsg` to key handler, `tea.WindowSizeMsg` to resize handler.
+  - `Update()`: dispatch `SSEEventMsg` to state update, `tea.KeyPressMsg` to key handler, `tea.WindowSizeMsg` to resize handler.
   - `View()`: compose top bar + three columns + alert bar + bottom bar.
 - Implement `internal/ui/connection_bar.go` (renders connection state, uptime, event count, cost).
 - Implement `internal/ui/help_bar.go` (renders keybinding hints).
@@ -685,7 +693,7 @@ Execute these in order. Each step should result in a working (if incomplete) sta
 
 | Test file | What it covers |
 |-----------|---------------|
-| `app_test.go` | Uses `bubbletea.NewTestModel()`. Tests: initial render contains connection bar and help bar; sending `SSEEventMsg` adds entry to event log; `Tab` cycles focus; `q` produces `tea.Quit` command; `WindowSizeMsg` doesn't panic |
+| `app_test.go` | Uses `teatest.NewTestModel()` from `charm.land/x/exp/teatest/v2`. Tests: initial render contains connection bar and help bar; sending `SSEEventMsg` adds entry to event log; `Tab` cycles focus; `q` produces `tea.Quit` command; `WindowSizeMsg` doesn't panic. Use `teatest.RequireEqualOutput()` for golden-file snapshot tests. |
 | `session_panel_test.go` | Sends session.created/status/deleted events, verifies rendered output contains correct badges and titles |
 | `event_log_test.go` | Sends events, verifies scrolling works, filter hides events, search highlights matches |
 
